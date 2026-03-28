@@ -324,7 +324,7 @@ function load_optimization_problem(optimizer, params)
     # Variable Erzeugungskosten
     var_gen_cost = sum(c_var[g] * g_out[g, z, t] for g in Gₛ, z in Zₛ, t in Tₛ)
     # Übertragungskosten
-    lin_transm_flow_cost = sum(c_flow * flow[z1, z2, t] for z1 in Zₛ, z2 in Zₛ, t in Tₛ)
+    lin_transm_flow_cost = sum(c_flow * flow_abs[z1, z2, t] for z1 in Zₛ, z2 in Zₛ, t in Tₛ)
 
     # ZF: min Gesmatskosten
     @objective(model, Min,
