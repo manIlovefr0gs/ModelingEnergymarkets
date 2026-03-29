@@ -263,7 +263,6 @@ function create_data_inspection(;
     on(subdf) do _
         for ax in axs
             autolimits!(ax)
-            ylims!(ax, 0, 1)
         end
     end
 
@@ -494,3 +493,214 @@ function get_deterministic_cost_minimization_results(optimizer)
 end
 
 #-------------------------------------------------- create_deterministic_cost_minimization_results_visualization() --------------------------------------------------
+
+
+# Colours 
+
+const ZONE_COLORS = Dict(
+    "50Hertz"    => Makie.to_color(:steelblue),
+    "Amprion"    => Makie.to_color(:darkorange),
+    "TenneT"     => Makie.to_color(:forestgreen),
+    "TransnetBW" => Makie.to_color(:crimson),
+)
+
+const CMAP = Dict(
+    "Generation - Wind offshore"    => Makie.to_color("#215968"),
+    "Generation - Wind onshore"     => Makie.to_color("#518696"),
+    "Generation - Photovoltaics"    => Makie.to_color("#ffeb3b"),
+    "Generation - Loss of Load"     => Makie.to_color("#e54213"),
+    "Storage Extraction - Battery"  => Makie.to_color("#ae393f"),
+    "Storage Extraction - Hydrogen" => Makie.to_color("#0d47a1"),
+    "Storage Injection - Battery"   => Makie.to_color("#ae393f"),
+    "Storage Injection - Hydrogen"  => Makie.to_color("#0d47a1"),
+    "Imports"                       => Makie.to_color("#4d3e35"),
+    "Exports"                       => Makie.to_color("#754937"),
+)
+
+const GEN_KEYS  = ["Wind offshore", "Wind onshore", "Photovoltaics", "Loss of Load"]
+const STO_KEYS  = ["Batteries", "Hydrogen"]
+const GEN_COLORS = [CMAP["Generation - Wind offshore"], CMAP["Generation - Wind onshore"], CMAP["Generation - Photovoltaics"], CMAP["Generation - Loss of Load"]]
+const STO_COLORS = [CMAP["Storage Injection - Battery"], CMAP["Storage Injection - Hydrogen"]]
+
+# Sub-draw functions 
+
+function draw_prices!(ax, r)
+    empty!(ax)
+    for z in Zₛ
+        lines!(ax, collect(Tₛ), [r["prices"][z, t] for t in Tₛ],
+               color = ZONE_COLORS[z], label = z, linewidth = 1)
+    end
+    axislegend(ax, position = :rt, framevisible = true)
+    autolimits!(ax)
+end
+
+function draw_dispatch!(ax, r, z)
+    empty!(ax)
+    ts = collect(Tₛ)
+
+    supply_layers = [
+        ("Generation - Wind offshore",    [r["generation"]["Wind offshore", z, t] for t in ts]),
+        ("Generation - Wind onshore",     [r["generation"]["Wind onshore",  z, t] for t in ts]),
+        ("Generation - Photovoltaics",    [r["generation"]["Photovoltaics", z, t] for t in ts]),
+        ("Generation - Loss of Load",     [r["generation"]["Loss of Load",  z, t] for t in ts]),
+        ("Storage Extraction - Battery",  [r["extraction"]["Batteries",     z, t] for t in ts]),
+        ("Storage Extraction - Hydrogen", [r["extraction"]["Hydrogen",      z, t] for t in ts]),
+        ("Imports",                       [max(0.0, sum(r["flow"][z2, z, t] for z2 in Zₛ if z2 != z)) for t in ts]),
+    ]
+    demand_layers = [
+        ("Storage Injection - Battery",  [r["injection"]["Batteries", z, t] for t in ts]),
+        ("Storage Injection - Hydrogen", [r["injection"]["Hydrogen",  z, t] for t in ts]),
+        ("Exports",                      [max(0.0, sum(r["flow"][z, z2, t] for z2 in Zₛ if z2 != z)) for t in ts]),
+    ]
+
+    cum_pos = zeros(length(ts))
+    for (label, vals) in supply_layers
+        band!(ax, ts, cum_pos, cum_pos .+ vals, color = (CMAP[label], 0.85), label = label)
+        cum_pos .+= vals
+    end
+
+    cum_neg = zeros(length(ts))
+    for (label, vals) in demand_layers
+        band!(ax, ts, -(cum_neg .+ vals), -cum_neg, color = (CMAP[label], 0.7), label = label)
+        cum_neg .+= vals
+    end
+
+    lines!(ax, ts, [r["demand"][z, t] for t in ts],
+           color = :black, linewidth = 1.5, label = "Demand")
+
+    xlims!(ax, 1, 8760)
+    ylims!(ax, -2e4, 2e4)
+    ax.yticks = ([-2e4, 0, 2e4], ["-2×10⁴", "0", "2×10⁴"])
+end
+
+function draw_capacities!(ax_cap, r)
+    for (j, z) in enumerate(Zₛ)
+        # Generation capacity
+        empty!(ax_cap[1, j])
+        barplot!(ax_cap[1, j], 1:length(GEN_KEYS),
+                 [r["generation_capacity"][g, z] for g in GEN_KEYS],
+                 color = GEN_COLORS)
+        ax_cap[1, j].xticks = (1:length(GEN_KEYS), GEN_KEYS)
+        ax_cap[1, j].xticklabelrotation = π/4
+        ax_cap[1, j].yticks = ([0, 5e4, 1e5], ["0", "5×10⁴", "1×10⁵"])
+        ylims!(ax_cap[1, j], 0, 1e5)
+
+        # Injection capacity
+        empty!(ax_cap[2, j])
+        barplot!(ax_cap[2, j], 1:length(STO_KEYS),
+                 [r["injection_capacity"][s, z] for s in STO_KEYS],
+                 color = STO_COLORS)
+        ax_cap[2, j].yticks = ([0, 5e3, 1e4, 1.5e4], ["0", "5×10³", "1×10⁴", "1.5×10⁴"])
+        ylims!(ax_cap[2, j], 0, 1.5e4)
+
+        # Extraction capacity
+        empty!(ax_cap[3, j])
+        barplot!(ax_cap[3, j], 1:length(STO_KEYS),
+                 [r["extraction_capacity"][s, z] for s in STO_KEYS],
+                 color = STO_COLORS)
+        ax_cap[3, j].yticks = ([0, 1e4, 2e4, 3e4], ["0", "1×10⁴", "2×10⁴", "3×10⁴"])
+        ylims!(ax_cap[3, j], 0, 3e4)
+
+        # Storage energy capacity
+        empty!(ax_cap[4, j])
+        barplot!(ax_cap[4, j], 1:length(STO_KEYS),
+                 [r["storage_capacity"][s, z] for s in STO_KEYS],
+                 color = STO_COLORS)
+        ax_cap[4, j].yticks = ([0, 5e6, 1e7], ["0", "5×10⁶", "1×10⁷"])
+        ylims!(ax_cap[4, j], 0, 1e7)
+    end
+end
+
+# visualization  
+function create_deterministic_cost_minimization_results_visualization()
+    GLMakie.activate!()
+
+    @load joinpath(@__DIR__, "results", "deterministic_cost_minimization_results.jld2") deterministic_cost_minimization_results
+    results   = deterministic_cost_minimization_results
+    keys_list = collect(keys(results))
+    years     = sort!(unique(first.(keys_list)))
+    scenarios = ["Local Pricing", "Copper Plate"]
+    scen_vals = [true, false]
+
+    # Fig 1 dispatch and prices
+    fig1 = Figure(size = (1400, 1800))
+
+    dd_scen1 = Menu(fig1[1, 1], options = scenarios, width = 2000)
+    dd_year1 = Menu(fig1[1, 2], options = years,     width = 120)
+
+    ax_price    = Axis(fig1[2, 1], title = "Prices",              xlabel = "Hour of Year", ylabel = "Price [€/MWh]")
+    ax_dispatch = Dict(
+        z => Axis(fig1[2+i, 1], title = "Dispatch $z", xlabel = "Hour of Year", ylabel = "Generation [MW]")
+        for (i, z) in enumerate(Zₛ)
+    )
+
+    legend_entries = [
+        [PolyElement(color = (CMAP[k], 0.85)) for k in [
+            "Generation - Wind offshore", "Generation - Wind onshore",
+            "Generation - Photovoltaics", "Generation - Loss of Load",
+            "Storage Extraction - Battery", "Storage Extraction - Hydrogen", "Imports",
+            "Storage Injection - Battery", "Storage Injection - Hydrogen", "Exports",
+        ]];
+        [LineElement(color = :black, linewidth = 1.5)]
+    ]
+    legend_labels = [
+        "Generation - Wind offshore", "Generation - Wind onshore",
+        "Generation - Photovoltaics", "Generation - Loss of Load",
+        "Storage Extraction - Battery", "Storage Extraction - Hydrogen", "Imports",
+        "Storage Injection - Battery", "Storage Injection - Hydrogen", "Exports",
+        "Demand",
+    ]
+    Legend(fig1[3:6, 2], legend_entries, legend_labels, framevisible = true)
+
+    rowsize!(fig1.layout, 2, 150)
+    for row in 3:6; rowsize!(fig1.layout, row, 150); end
+
+    # Fig 2 capacities 
+    fig2 = Figure(size = (1400, 1000))
+
+    dd_scen2 = Menu(fig2[1, 1], options = scenarios, width = 250)
+    dd_year2 = Menu(fig2[1, 2], options = years,     width = 120)
+
+    cap_ylabels = ["Gen [MW]", "Inj [MW]", "Ext [MW]", "Sto [MWh]"]
+    ax_cap = [
+        Axis(fig2[1+i, j],
+             title  = i == 1 ? "$(Zₛ[j]) Capacities" : "",
+             ylabel = cap_ylabels[i])
+        for i in 1:4, j in 1:4
+    ]
+
+    for i in 1:4, j in 1:4
+        ax_cap[i, j].xticklabelsvisible = false
+        ax_cap[i, j].xticksvisible = false
+    end
+
+    Legend(fig2[2:5, 5], legend_entries, legend_labels, framevisible = true)
+
+
+    for row in 2:5; rowsize!(fig2.layout, row, 200); end
+
+    #  Redraw callbacks 
+    function redraw1!()
+        r = results[(years[dd_year1.i_selected[]], scen_vals[dd_scen1.i_selected[]])]
+        draw_prices!(ax_price, r)
+        for z in Zₛ
+            draw_dispatch!(ax_dispatch[z], r, z)
+        end
+    end
+
+    function redraw2!()
+        r = results[(years[dd_year2.i_selected[]], scen_vals[dd_scen2.i_selected[]])]
+        draw_capacities!(ax_cap, r)
+    end
+
+    redraw1!()
+    redraw2!()
+
+    on(dd_scen1.i_selected) do _; redraw1!(); end
+    on(dd_year1.i_selected)  do _; redraw1!(); end
+    on(dd_scen2.i_selected) do _; redraw2!(); end
+    on(dd_year2.i_selected)  do _; redraw2!(); end
+
+    display(GLMakie.Screen(), fig1)
+    display(GLMakie.Screen(), fig2)
+end
